@@ -47,6 +47,50 @@
   const tell = msg => ask(esc(msg), [{ text: '知道了', cls: 'btn-primary', value: true }]);
 
 
+
+  // ---------- 音效（Web Audio 即時合成，不需要音檔）----------
+  const Sound = {
+    ctx: null,
+    on: LS.get('sound', true),
+    ac() {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return null;
+      if (!this.ctx) this.ctx = new C();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return this.ctx;
+    },
+    tone(freq, start, dur, type, vol) {
+      const a = this.ac(); if (!a) return;
+      const t = a.currentTime + start;
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = type || 'triangle';
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol || 0.25, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(a.destination);
+      o.start(t); o.stop(t + dur + 0.03);
+    },
+    play(name) {
+      if (!this.on) return;
+      try {
+        const T = (f, s, d, ty, v) => this.tone(f, s, d, ty, v);
+        switch (name) {
+          case 'key': T(880, 0, 0.05, 'sine', 0.07); break;                       // 按數字：輕輕的「嗒」
+          case 'item': T(1046.5, 0, 0.12, 'triangle', 0.28); T(1318.5, 0.09, 0.2, 'triangle', 0.28); break; // 叮咚
+          case 'milestone': [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => T(f, i * 0.09, 0.22, 'triangle', 0.25)); break;
+          case 'levelup': [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568].forEach((f, i) => T(f, i * 0.08, 0.25, 'square', 0.12)); break;
+          case 'done':                                                              // 小號角＋和弦
+            [523.25, 659.25, 783.99].forEach((f, i) => T(f, i * 0.13, 0.18, 'square', 0.12));
+            [523.25, 659.25, 783.99, 1046.5].forEach(f => T(f, 0.42, 0.9, 'triangle', 0.2));
+            break;
+        }
+      } catch (e) { /* 不支援就安靜 */ }
+    },
+    toggle() { this.on = !this.on; LS.set('sound', this.on); if (this.on) this.play('item'); }
+  };
+  function soundBtn() { return '<button class="font-btn" data-act="sound">' + (Sound.on ? '🔊 音效開' : '🔇 音效關') + '</button>'; }
+
   // ---------- 獎勵特效 ----------
   /** 原創吉祥物「小紙箱」：開心的紙箱，舉手歡呼 */
   function mascot(size) {
@@ -306,7 +350,7 @@
         '<div class="progress"><i style="width:' + pct + '%"></i></div>' +
         '<button class="btn btn-primary" data-open="' + esc(t.id) + '">' + (t.done ? '繼續盤點 ▶' : '開始盤點 ▶') + '</button></div>';
     }).join('') : '<div class="card center"><p class="summary">目前沒有要盤點的單子</p><p class="muted">主管放好單子後，按下面「重新整理」</p></div>';
-    return '<div class="bar"><div class="grow hello">' + esc(S.staff) + ' 你好</div>' + fontBtn() + '</div>' +
+    return '<div class="bar"><div class="grow hello">' + esc(S.staff) + ' 你好</div>' + soundBtn() + fontBtn() + '</div>' +
       Game.card() + '<h1>要盤點的單子</h1>' + list +
       '<button class="btn btn-plain" data-act="refresh">🔄 重新整理</button>' +
       '<button class="btn-link" data-act="switch">不是 ' + esc(S.staff) + '？換人</button>';
@@ -461,11 +505,13 @@
     enqueue(S.fileId, it, qty);
     buzz();
     Fx.item(rect, wasNew ? '+' + PTS_PER_ITEM + ' 分' : '');
+    let snd = 'item';
     if (wasNew) {
       const up = Game.addItem();
       const m = up ? '升級！Lv.' + up.lv + ' ' + up.title : milestoneText(countDone(), S.items.length);
-      if (m) Fx.milestone(m);
+      if (m) { Fx.milestone(m); snd = up ? 'levelup' : 'milestone'; }
     }
+    Sound.play(snd);
     goNext();
   }
 
@@ -497,7 +543,7 @@
     busy(true, '送出中，大約 10～30 秒，請不要關掉…');
     try {
       const r = await api('submit', { fileId: S.fileId });
-      if (r && r.ok) { LS.del('items.' + S.fileId); S.doneCount = S.items.length; S.view = 'done'; render(); Fx.confetti(4000); buzz(); }
+      if (r && r.ok) { LS.del('items.' + S.fileId); S.doneCount = S.items.length; S.view = 'done'; render(); Fx.confetti(4000); buzz(); Sound.play('done'); }
       else if (r && r.error === 'UNFILLED') {
         const rows = new Set(r.unfilled.map(x => x.row));
         S.items.forEach(x => { if (rows.has(x.row)) x.qty = null; });
@@ -526,6 +572,7 @@
     if (d.goto !== undefined) { S.idx = +d.goto; S.input = ''; S.view = 'count'; return render(); }
     if (d.filter) { S.filter = d.filter; return render(); }
     switch (d.act) {
+      case 'sound': Sound.toggle(); return render();
       case 'font': {
         const on = document.documentElement.classList.toggle('big'); LS.set('big', on); return render();
       }
@@ -568,6 +615,7 @@
   });
 
   function onKey(k) {
+    Sound.play('key');
     if (S.view === 'login') {
       if (k === 'clear') S.pinInput = '';
       else if (k === 'back') S.pinInput = S.pinInput.slice(0, -1);

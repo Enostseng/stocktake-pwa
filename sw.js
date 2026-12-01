@@ -1,6 +1,6 @@
 // 只快取畫面檔案；盤點資料一律即時走網路（Apps Script 是不同網域，這裡不攔）。
 // 改了前端檔案後，把版本號 +1，員工手機才會更新。
-const CACHE = 'stocktake-v7';
+const CACHE = 'stocktake-v8';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png'];
 
