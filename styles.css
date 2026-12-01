@@ -136,3 +136,71 @@ button:disabled { opacity: .45; transform: none; }
 .spinner { width: 64px; height: 64px; border: 8px solid #d8d0bd; border-top-color: var(--green); border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .demo-tag { background: var(--blue); color: #fff; text-align: center; font-weight: 700; padding: 6px; border-radius: 10px; margin-bottom: 8px; }
+
+/* ===== 獎勵特效（不擋操作：pointer-events: none）===== */
+.fx-layer { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }
+.fx-p { position: absolute; font-size: 30px; line-height: 1; will-change: transform, opacity;
+  animation: fx-fly .9s cubic-bezier(.2,.7,.3,1) forwards; }
+@keyframes fx-fly {
+  0%   { transform: translate(-50%, -50%) scale(.3) rotate(0); opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.15) rotate(var(--r)); opacity: 0; }
+}
+.fx-cheer { position: absolute; left: 50%; transform: translateX(-50%);
+  background: #fff; border: 3px solid var(--green); color: var(--green); font-weight: 800; font-size: 1.35rem;
+  padding: 6px 20px; border-radius: 999px; box-shadow: 0 6px 18px rgba(0,0,0,.18); white-space: nowrap;
+  animation: fx-pop 1s ease-out forwards; }
+@keyframes fx-pop {
+  0%   { opacity: 0; transform: translate(-50%, 14px) scale(.5); }
+  18%  { opacity: 1; transform: translate(-50%, 0) scale(1.12); }
+  32%  { transform: translate(-50%, 0) scale(1); }
+  78%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -34px) scale(1); }
+}
+.fx-milestone { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%);
+  background: #fff; border: 4px solid #f2b705; border-radius: 28px; padding: 14px 24px 16px; text-align: center;
+  box-shadow: 0 14px 40px rgba(0,0,0,.25); animation: fx-card 2s ease-out forwards; min-width: 240px; }
+.fx-milestone .t { font-size: 1.45rem; font-weight: 800; color: #6b4a00; margin-top: 4px; }
+@keyframes fx-card {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-6deg); }
+  14%  { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(2deg); }
+  24%  { transform: translate(-50%, -50%) scale(1) rotate(0); }
+  82%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -60%) scale(.95); }
+}
+.mascot { display: block; margin: 0 auto; }
+.mascot .arm-l { transform-origin: 30px 70px; animation: wave-l .5s ease-in-out infinite alternate; }
+.mascot .arm-r { transform-origin: 90px 70px; animation: wave-r .5s ease-in-out infinite alternate; }
+@keyframes wave-l { from { transform: rotate(10deg); } to { transform: rotate(-25deg); } }
+@keyframes wave-r { from { transform: rotate(-10deg); } to { transform: rotate(25deg); } }
+.mascot-hop { animation: hop .7s ease-in-out infinite; }
+@keyframes hop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-14px); } }
+.done-hero { position: relative; text-align: center; margin: 16px 0 4px; }
+.done-hero .star { position: absolute; font-size: 34px; animation: twinkle 1.2s ease-in-out infinite; }
+@keyframes twinkle { 0%,100% { transform: scale(.7) rotate(0); opacity: .6; } 50% { transform: scale(1.2) rotate(20deg); opacity: 1; } }
+.fx-confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 79; }
+.stamp { display: inline-block; margin-top: 6px; padding: 4px 16px; border: 3px solid var(--red); color: var(--red);
+  border-radius: 10px; font-weight: 800; font-size: 1.3rem; transform: rotate(-6deg); animation: stamp .5s .3s both; }
+@keyframes stamp { 0% { transform: scale(2.4) rotate(-6deg); opacity: 0; } 100% { transform: scale(1) rotate(-6deg); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .fx-p, .fx-confetti { display: none; }
+  .mascot .arm-l, .mascot .arm-r, .mascot-hop, .done-hero .star { animation: none; }
+}
+
+/* ===== 小遊戲 ===== */
+.journey { position: relative; margin: 6px 26px 2px 4px; }
+.journey .progress { margin: 0; }
+.journey .walker { position: absolute; top: -12px; transform: translateX(-50%); transition: left .5s ease; }
+.journey .walker .mascot { animation: hop .6s ease-in-out infinite; }
+.journey .goal { position: absolute; right: -26px; top: -10px; font-size: 22px; }
+.streak { font-weight: 800; color: #b4410c; background: #fff0e3; border-radius: 999px; padding: 0 8px; }
+.game-card { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg, #fff8e1, #ffffff);
+  border: 3px solid #f2b705; border-radius: var(--radius); padding: 10px 14px; margin: 10px 0; }
+.game-card .mascot { flex: none; margin: 0; }
+.gc-main { flex: 1; }
+.gc-title { font-size: 1.2rem; font-weight: 800; color: #6b4a00; }
+.gc-sub { font-size: .9rem; color: var(--muted); }
+.xpbar { height: 12px; background: #f1e6c4; border-radius: 99px; overflow: hidden; margin: 4px 0; }
+.xpbar > i { display: block; height: 100%; background: linear-gradient(90deg, #f2b705, #f28b0a); border-radius: 99px; }
+.stars { text-align: center; font-size: 2.6rem; letter-spacing: 6px; animation: stamp .5s .6s both; }
+.pts { color: #b4410c; font-size: 1.4rem; }

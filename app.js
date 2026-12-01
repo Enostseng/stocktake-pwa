@@ -46,6 +46,138 @@
   }
   const tell = msg => ask(esc(msg), [{ text: '知道了', cls: 'btn-primary', value: true }]);
 
+
+  // ---------- 獎勵特效 ----------
+  /** 原創吉祥物「小紙箱」：開心的紙箱，舉手歡呼 */
+  function mascot(size) {
+    return '<svg class="mascot" width="' + size + '" height="' + size + '" viewBox="0 0 120 120" aria-hidden="true">' +
+      '<ellipse cx="60" cy="112" rx="34" ry="5" fill="rgba(0,0,0,.12)"/>' +
+      '<g class="arm-l"><path d="M30 70 Q14 60 12 44" stroke="#b9823f" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="12" cy="42" r="6" fill="#f4d19b"/></g>' +
+      '<g class="arm-r"><path d="M90 70 Q106 60 108 44" stroke="#b9823f" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="108" cy="42" r="6" fill="#f4d19b"/></g>' +
+      '<path d="M26 40 L14 24 L52 30 Z" fill="#d9a25c"/><path d="M94 40 L106 24 L68 30 Z" fill="#d9a25c"/>' +
+      '<rect x="26" y="38" width="68" height="70" rx="8" fill="#e9b872" stroke="#b9823f" stroke-width="3"/>' +
+      '<rect x="54" y="38" width="12" height="18" fill="#f6e3b4" opacity=".85"/>' +
+      '<circle cx="47" cy="70" r="5" fill="#2b2b2b"/><circle cx="73" cy="70" r="5" fill="#2b2b2b"/>' +
+      '<circle cx="48.6" cy="68.4" r="1.7" fill="#fff"/><circle cx="74.6" cy="68.4" r="1.7" fill="#fff"/>' +
+      '<ellipse cx="39" cy="80" rx="6" ry="4" fill="#f28b82" opacity=".7"/><ellipse cx="81" cy="80" rx="6" ry="4" fill="#f28b82" opacity=".7"/>' +
+      '<path d="M51 80 Q60 90 69 80" stroke="#2b2b2b" stroke-width="3.2" fill="none" stroke-linecap="round"/>' +
+      '</svg>';
+  }
+
+  const Fx = {
+    layer() {
+      let l = document.getElementById('fx-layer');
+      if (!l) { l = document.createElement('div'); l.id = 'fx-layer'; l.className = 'fx-layer'; document.body.appendChild(l); }
+      return l;
+    },
+    reduced() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } },
+    add(el, ms) { this.layer().appendChild(el); setTimeout(() => el.remove(), ms); },
+    /** 單筆完成：從數量框噴出小星星＋一句鼓勵 */
+    item(rect, pts) {
+      const cx = rect ? rect.left + rect.width / 2 : innerWidth / 2;
+      const cy = rect ? rect.top + rect.height / 2 : innerHeight / 2;
+      const icons = ['⭐', '✨', '💖', '🌟', '👍', '🎉'];
+      const n = this.reduced() ? 0 : 9;
+      for (let i = 0; i < n; i++) {
+        const p = document.createElement('span');
+        p.className = 'fx-p';
+        p.textContent = icons[i % icons.length];
+        const ang = (-160 + Math.random() * 140) * Math.PI / 180;
+        const dist = 70 + Math.random() * 80;
+        p.style.left = cx + 'px'; p.style.top = cy + 'px';
+        p.style.setProperty('--dx', Math.cos(ang) * dist + 'px');
+        p.style.setProperty('--dy', Math.sin(ang) * dist + 'px');
+        p.style.setProperty('--r', (Math.random() * 80 - 40) + 'deg');
+        p.style.animationDelay = (i * 18) + 'ms';
+        this.add(p, 1100);
+      }
+      const words = ['讚！', '好棒！', '做得好！', '太厲害了！', '繼續加油！', '辛苦了！'];
+      const c = document.createElement('div');
+      c.className = 'fx-cheer';
+      c.textContent = words[Math.floor(Math.random() * words.length)] + (pts ? '  ' + pts : '');
+      c.style.top = Math.max(10, cy - 70) + 'px';
+      this.add(c, 1050);
+    },
+    /** 里程碑：小紙箱跳出來說話 */
+    milestone(text) {
+      const c = document.createElement('div');
+      c.className = 'fx-milestone';
+      c.innerHTML = '<div class="mascot-hop">' + mascot(96) + '</div><div class="t">' + esc(text) + '</div>';
+      this.add(c, 2050);
+    },
+    /** 整份完成：彩帶 */
+    confetti(ms) {
+      if (this.reduced()) return;
+      const cv = document.createElement('canvas');
+      cv.className = 'fx-confetti';
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+      document.body.appendChild(cv);
+      const g = cv.getContext('2d'); g.scale(dpr, dpr);
+      const colors = ['#f2b705', '#1f6b45', '#e8505b', '#3c8dde', '#f28b82', '#9b5de5'];
+      const ps = Array.from({ length: 140 }, () => ({
+        x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * .6,
+        w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, vy: 2 + Math.random() * 3.5, vx: -1.5 + Math.random() * 3,
+        a: Math.random() * 6.28, va: -.2 + Math.random() * .4, c: colors[Math.floor(Math.random() * colors.length)]
+      }));
+      const end = performance.now() + (ms || 3500);
+      const tick = now => {
+        g.clearRect(0, 0, innerWidth, innerHeight);
+        const fade = Math.max(0, Math.min(1, (end - now) / 800));
+        ps.forEach(p => {
+          p.x += p.vx; p.y += p.vy; p.a += p.va;
+          if (p.y > innerHeight + 20 && now < end - 800) { p.y = -20; p.x = Math.random() * innerWidth; }
+          g.save(); g.globalAlpha = fade; g.translate(p.x, p.y); g.rotate(p.a); g.fillStyle = p.c;
+          g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); g.restore();
+        });
+        if (now < end) requestAnimationFrame(tick); else cv.remove();
+      };
+      requestAnimationFrame(tick);
+    }
+  };
+
+  /** 依完成數決定要不要跳里程碑 */
+  function milestoneText(done, total) {
+    if (done === total) return '全部盤完了！可以送出囉';
+    if (total >= 6 && done === Math.ceil(total / 2)) return '完成一半了！好厲害';
+    if (done > 0 && done % 10 === 0) return '已經盤了 ' + done + ' 項！';
+    if (S.streak && S.streak % 5 === 0) return '🔥 連續 ' + S.streak + ' 項！';
+    return '';
+  }
+
+
+  // ---------- 小遊戲：分數、等級、連續盤點（存在這支手機，依員工分開記）----------
+  const LEVELS = [
+    [0, '盤點新手'], [100, '盤點學徒'], [300, '盤點熟手'], [600, '盤點好手'], [1000, '盤點達人'],
+    [1500, '盤點高手'], [2200, '盤點專家'], [3000, '盤點大師'], [4000, '盤點宗師'], [5500, '盤點傳說']
+  ];
+  const PTS_PER_ITEM = 10;
+  const Game = {
+    key() { return 'game.' + (S.staff || '_'); },
+    get() { return LS.get(this.key(), { xp: 0, items: 0 }); },
+    level(xp) {
+      let i = 0; while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][0]) i++;
+      const next = LEVELS[i + 1];
+      return { lv: i + 1, title: LEVELS[i][1], cur: LEVELS[i][0], next: next ? next[0] : null };
+    },
+    /** 新盤一項：+10 分，回傳是否升級 */
+    addItem() {
+      const g = this.get(); const before = this.level(g.xp).lv;
+      g.xp += PTS_PER_ITEM; g.items += 1; LS.set(this.key(), g);
+      S.streak = (S.streak || 0) + 1; S.sessionPts = (S.sessionPts || 0) + PTS_PER_ITEM;
+      const after = this.level(g.xp);
+      return after.lv > before ? after : null;
+    },
+    card() {
+      const g = this.get(), L = this.level(g.xp);
+      const pct = L.next ? Math.round((g.xp - L.cur) / (L.next - L.cur) * 100) : 100;
+      return '<div class="game-card">' + mascot(56) +
+        '<div class="gc-main"><div class="gc-title">Lv.' + L.lv + '　' + esc(L.title) + '</div>' +
+        '<div class="xpbar"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="gc-sub">累積 ' + g.xp + ' 分' + (L.next ? '　再 ' + (L.next - g.xp) + ' 分升級' : '　最高等級！') + '</div></div></div>';
+    }
+  };
+
   // ---------- API ----------
   async function api(action, payload) {
     const body = Object.assign({ action: action, pin: S.pin, staff: S.staff }, payload || {});
@@ -175,7 +307,7 @@
         '<button class="btn btn-primary" data-open="' + esc(t.id) + '">' + (t.done ? '繼續盤點 ▶' : '開始盤點 ▶') + '</button></div>';
     }).join('') : '<div class="card center"><p class="summary">目前沒有要盤點的單子</p><p class="muted">主管放好單子後，按下面「重新整理」</p></div>';
     return '<div class="bar"><div class="grow hello">' + esc(S.staff) + ' 你好</div>' + fontBtn() + '</div>' +
-      '<h1>要盤點的單子</h1>' + list +
+      Game.card() + '<h1>要盤點的單子</h1>' + list +
       '<button class="btn btn-plain" data-act="refresh">🔄 重新整理</button>' +
       '<button class="btn-link" data-act="switch">不是 ' + esc(S.staff) + '？換人</button>';
   }
@@ -191,9 +323,11 @@
       : has ? '<span class="num" style="color:#888">' + it.qty + '</span>'
       : '<span class="num placeholder">請按數字</span>';
     return '<div class="bar"><button class="back" data-act="tasks">◀ 回單子</button>' +
-        '<div class="grow center count-head">第 <b>' + (S.idx + 1) + '</b> 項／共 ' + total + '<br>已盤 ' + done + ' 項</div>' +
+        '<div class="grow center count-head">第 <b>' + (S.idx + 1) + '</b> 項／共 ' + total + '<br>已盤 ' + done +
+          (S.streak >= 2 ? ' <span class="streak">🔥' + S.streak + '</span>' : ' 項') + '</div>' +
         '<button class="back" data-act="prev" ' + (S.idx === 0 ? 'disabled' : '') + '>上一項</button></div>' +
-      '<div class="progress"><i style="width:' + Math.round(done / total * 100) + '%"></i></div>' +
+      '<div class="journey"><div class="progress"><i style="width:' + Math.round(done / total * 100) + '%"></i></div>' +
+        '<span class="walker" style="left:' + Math.round(done / total * 100) + '%">' + mascot(30) + '</span><span class="goal">🏁</span></div>' +
       '<section class="item ' + (has ? 'is-done' : '') + '">' +
         '<div class="name">' + esc(it.name) + '</div>' +
         '<div class="tags">' + (it.spec ? '<span class="tag spec">' + esc(it.spec) + '</span>' : '') +
@@ -255,8 +389,16 @@
   }
 
   function vDone() {
-    return '<div class="ok-big">✔</div><h1 class="center">送出成功！</h1>' +
-      '<p class="center summary">' + esc(S.fileName) + '<br>已經通知主管了，辛苦了！</p>' +
+    return '<div class="done-hero"><span class="star" style="left:12%;top:8px">⭐</span>' +
+      '<span class="star" style="right:12%;top:20px;animation-delay:.4s">🌟</span>' +
+      '<span class="star" style="left:22%;bottom:0;animation-delay:.8s">✨</span>' +
+      '<div class="mascot-hop">' + mascot(150) + '</div></div>' +
+      '<h1 class="center">全部完成，送出成功！</h1>' +
+      '<p class="center"><span class="stamp">盤點完成</span></p>' +
+      '<div class="stars">⭐⭐⭐</div>' +
+      '<p class="center summary">' + esc(S.fileName) + '<br>共 ' + (S.doneCount || 0) + ' 項，已經通知主管了。<br>' +
+      (S.sessionPts ? '這次得到 <b class="pts">' + S.sessionPts + ' 分</b>！<br>' : '') +
+      esc(S.staff) + '，辛苦了！🍵</p>' + Game.card() +
       '<button class="btn btn-primary" data-act="tasks">回到單子列表</button>';
   }
 
@@ -286,6 +428,7 @@
       const local = queue().filter(x => x.fileId === id);
       r.items.forEach(it => { const l = local.find(x => x.row === it.row); if (l) { it.qty = l.qty; it.by = S.staff; } });
       S.fileId = id; S.fileName = r.name; S.items = r.items; S.input = '';
+      S.streak = 0; S.sessionPts = 0;
       const first = S.items.findIndex(x => x.qty === null);
       S.idx = first < 0 ? 0 : first;
       S.view = 'count'; render(); keepAwake();
@@ -311,9 +454,18 @@
         if (!okBig) { S.input = ''; render(); return; }
       }
     }
+    const wasNew = it.qty === null;
+    const box = document.querySelector('.qty-box');
+    const rect = box ? box.getBoundingClientRect() : null;
     it.qty = qty; it.by = S.staff; S.input = '';
     enqueue(S.fileId, it, qty);
     buzz();
+    Fx.item(rect, wasNew ? '+' + PTS_PER_ITEM + ' 分' : '');
+    if (wasNew) {
+      const up = Game.addItem();
+      const m = up ? '升級！Lv.' + up.lv + ' ' + up.title : milestoneText(countDone(), S.items.length);
+      if (m) Fx.milestone(m);
+    }
     goNext();
   }
 
@@ -345,7 +497,7 @@
     busy(true, '送出中，大約 10～30 秒，請不要關掉…');
     try {
       const r = await api('submit', { fileId: S.fileId });
-      if (r && r.ok) { LS.del('items.' + S.fileId); S.view = 'done'; render(); }
+      if (r && r.ok) { LS.del('items.' + S.fileId); S.doneCount = S.items.length; S.view = 'done'; render(); Fx.confetti(4000); buzz(); }
       else if (r && r.error === 'UNFILLED') {
         const rows = new Set(r.unfilled.map(x => x.row));
         S.items.forEach(x => { if (rows.has(x.row)) x.qty = null; });
