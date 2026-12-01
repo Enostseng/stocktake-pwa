@@ -1,0 +1,524 @@
+/* 倉庫盤點 PWA v0.1 */
+(function () {
+  'use strict';
+  const CFG = window.STOCKTAKE_CONFIG || {};
+  const DEMO = !CFG.API_URL;
+  const $app = document.getElementById('app');
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem('st.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('st.' + k, JSON.stringify(v)); } catch (e) { /* 空間不足就算了 */ } },
+    del(k) { try { localStorage.removeItem('st.' + k); } catch (e) {} }
+  };
+
+  const S = {
+    view: 'login', pin: LS.get('pin', ''), staff: LS.get('staff', ''), staffList: LS.get('staffList', []),
+    pinInput: '', tasks: [], fileId: '', fileName: '', items: [], idx: 0, input: '',
+    filter: 'todo', search: '', submitting: false, newName: ''
+  };
+  if (LS.get('big', false)) document.documentElement.classList.add('big');
+
+  // ---------- 小工具 ----------
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const buzz = () => { try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} };
+  const countDone = () => S.items.filter(x => x.qty !== null).length;
+
+  function busy(on, text) {
+    document.getElementById('busy').hidden = !on;
+    document.getElementById('busy-text').textContent = text || '處理中，請稍等…';
+  }
+
+  /** 大字對話框；buttons = [{text, cls, value}] */
+  function ask(html, buttons) {
+    busy(false); // 對話框出現時一定先拿掉「處理中」遮罩，避免被蓋住按不到
+    return new Promise(resolve => {
+      const m = document.getElementById('modal');
+      m.innerHTML = '<div class="box" role="dialog" aria-modal="true"><div class="msg">' + html + '</div>' +
+        buttons.map((b, i) => '<button class="btn ' + (b.cls || 'btn-plain') + '" data-i="' + i + '">' + esc(b.text) + '</button>').join('') +
+        '</div>';
+      m.hidden = false;
+      m.onclick = e => {
+        const btn = e.target.closest('button[data-i]');
+        if (!btn) return;
+        m.hidden = true; m.innerHTML = '';
+        resolve(buttons[+btn.dataset.i].value);
+      };
+    });
+  }
+  const tell = msg => ask(esc(msg), [{ text: '知道了', cls: 'btn-primary', value: true }]);
+
+  // ---------- API ----------
+  async function api(action, payload) {
+    const body = Object.assign({ action: action, pin: S.pin, staff: S.staff }, payload || {});
+    if (DEMO) return MockApi.call(body);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const res = await fetch(CFG.API_URL, {
+        method: 'POST', body: JSON.stringify(body), signal: ctrl.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' } // 用 text/plain 避免 CORS 預檢
+      });
+      const data = await res.json();
+      if (data && data.error === 'PIN_INVALID' && action !== 'login') {
+        LS.del('pin'); S.pin = ''; S.view = 'login'; render();
+        await tell('通行碼已更換，請重新輸入。');
+      }
+      return data;
+    } finally { clearTimeout(t); }
+  }
+
+  // ---------- 離線佇列：每填一項先存手機，再上傳 ----------
+  let flushing = false, flushAgain = false, retryTimer = null;
+  const queue = () => LS.get('queue', []);
+  function enqueue(fileId, item, qty) {
+    const q = queue().filter(x => !(x.fileId === fileId && x.row === item.row));
+    q.push({ fileId: fileId, row: item.row, sku: item.sku, qty: qty, ts: Date.now() });
+    LS.set('queue', q);
+    updateBanner();
+    flush();
+  }
+  async function flush() {
+    if (flushing) { flushAgain = true; return; }
+    const q = queue();
+    if (!q.length) { updateBanner(); return; }
+    flushing = true;
+    try {
+      const fileIds = [...new Set(q.map(x => x.fileId))];
+      for (const fid of fileIds) {
+        const batch = q.filter(x => x.fileId === fid);
+        const r = await api('saveBatch', { fileId: fid, items: batch.map(x => ({ row: x.row, sku: x.sku, qty: x.qty })) });
+        if (r && r.ok) {
+          const done = new Set([...(r.saved || []), ...(r.rejected || [])]);
+          LS.set('queue', queue().filter(x => !(x.fileId === fid && done.has(x.row) &&
+            batch.some(b => b.row === x.row && b.ts === x.ts))));
+          if (r.rejected && r.rejected.length) {
+            tell('有 ' + r.rejected.length + ' 筆資料對不上盤點單（可能單子被改過），請找主管確認。');
+          }
+        } else if (r && r.error === 'ALREADY_SUBMITTED') {
+          LS.set('queue', queue().filter(x => x.fileId !== fid));
+          tell('這張盤點單已經有人送出了，剛剛的資料沒有存進去。');
+        } else if (r && r.error === 'PIN_INVALID') {
+          break;
+        } else {
+          throw new Error((r && (r.message || r.error)) || '上傳失敗');
+        }
+      }
+    } catch (e) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(flush, 15000);
+    } finally {
+      flushing = false;
+      updateBanner();
+      if (flushAgain) { flushAgain = false; setTimeout(flush, 0); }
+      else if (S.view === 'review') render(); // 上傳完自動更新「送出」頁的按鈕狀態
+    }
+  }
+  function updateBanner() {
+    const b = document.getElementById('banner');
+    const n = queue().length;
+    if (!n) { b.hidden = true; return; }
+    b.hidden = false;
+    b.className = 'banner warn';
+    b.textContent = (navigator.onLine ? '上傳中… ' : '目前沒有網路，') + '還有 ' + n + ' 筆在手機裡，連上網會自動補傳';
+  }
+  window.addEventListener('online', flush);
+  window.addEventListener('offline', updateBanner);
+  setInterval(() => { if (queue().length) flush(); }, 30000);
+
+  // ---------- 畫面 ----------
+  function render() {
+    const views = { login: vLogin, staff: vStaff, newstaff: vNewStaff, tasks: vTasks, count: vCount, list: vList, review: vReview, done: vDone };
+    $app.innerHTML = (DEMO ? '<div class="demo-tag">示範模式（假資料，不會存到雲端）</div>' : '') + views[S.view]();
+    window.scrollTo(0, 0);
+  }
+
+  function fontBtn() { return '<button class="font-btn" data-act="font">字 ' + (document.documentElement.classList.contains('big') ? '縮小' : '放大') + '</button>'; }
+
+  function keypad(fnLeft) {
+    return '<div class="keypad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => '<button data-key="' + n + '">' + n + '</button>').join('') +
+      '<button class="k-fn" data-key="clear">' + fnLeft + '</button><button data-key="0">0</button>' +
+      '<button class="k-fn" data-key="back">⌫ 退格</button></div>';
+  }
+
+  function vLogin() {
+    const dots = [0, 1, 2, 3].map(i => '<i class="' + (S.pinInput.length > i ? 'on' : '') + '"></i>').join('') +
+      (S.pinInput.length > 4 ? S.pinInput.slice(4).split('').map(() => '<i class="on"></i>').join('') : '');
+    return '<div class="bar"><div class="grow"><h1>倉庫盤點</h1></div>' + fontBtn() + '</div>' +
+      '<p class="summary">請輸入通行碼' + (DEMO ? '（示範：1234）' : '') + '</p>' +
+      '<div class="pin-dots">' + dots + '</div>' + keypad('清除') +
+      '<button class="btn btn-primary" data-act="login" ' + (S.pinInput.length < 4 ? 'disabled' : '') + '>確定</button>';
+  }
+
+  function vStaff() {
+    const has = S.staffList.length > 0;
+    return '<div class="bar"><div class="grow"><h1>你是哪一位？</h1></div>' + fontBtn() + '</div>' +
+      (has ? '<p class="muted">按自己的名字</p><div class="staff-grid">' +
+        S.staffList.map(n => '<button data-staff="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>'
+        : '<p class="summary">還沒有人登記過名字</p>') +
+      '<button class="btn ' + (has ? 'btn-plain' : 'btn-primary') + '" data-act="new-staff">＋ 第一次使用，輸入我的名字</button>';
+  }
+
+  function vNewStaff() {
+    return '<div class="bar">' + (S.staffList.length ? '<button class="back" data-act="pick-staff">◀ 回上一頁</button>' : '') +
+      '<div class="grow"></div>' + fontBtn() + '</div>' +
+      '<h1>請輸入你的名字</h1><p class="muted">之後打開就能直接按名字，不用再打字</p>' +
+      '<input class="search" id="staff-name" type="text" maxlength="10" autocomplete="off" placeholder="例如：王阿姨" value="' + esc(S.newName) + '">' +
+      '<button class="btn btn-primary" data-act="save-staff">確定</button>';
+  }
+
+  function vTasks() {
+    const list = S.tasks.length ? S.tasks.map(t => {
+      if (t.error) return '<div class="card"><div class="task-title">' + esc(t.name) + '</div><p class="task-error">這張單子讀不到：' + esc(t.error) + '<br>請找主管。</p></div>';
+      const pct = t.total ? Math.round(t.done / t.total * 100) : 0;
+      return '<div class="card"><div class="task-title">' + esc(t.name) + '</div>' +
+        '<div class="task-count">已盤 <b>' + t.done + '</b> 項 ／ 共 ' + t.total + ' 項</div>' +
+        '<div class="progress"><i style="width:' + pct + '%"></i></div>' +
+        '<button class="btn btn-primary" data-open="' + esc(t.id) + '">' + (t.done ? '繼續盤點 ▶' : '開始盤點 ▶') + '</button></div>';
+    }).join('') : '<div class="card center"><p class="summary">目前沒有要盤點的單子</p><p class="muted">主管放好單子後，按下面「重新整理」</p></div>';
+    return '<div class="bar"><div class="grow hello">' + esc(S.staff) + ' 你好</div>' + fontBtn() + '</div>' +
+      '<h1>要盤點的單子</h1>' + list +
+      '<button class="btn btn-plain" data-act="refresh">🔄 重新整理</button>' +
+      '<button class="btn-link" data-act="switch">不是 ' + esc(S.staff) + '？換人</button>';
+  }
+
+  function vCount() {
+    const it = S.items[S.idx];
+    if (!it) return '<p>沒有品項</p>';
+    const done = countDone(), total = S.items.length;
+    const bc = it.barcode || '';
+    const bcHtml = bc ? '<span class="bc">條碼 ' + esc(bc.slice(0, -5)) + '<b>' + esc(bc.slice(-5)) + '</b></span>' : '';
+    const has = it.qty !== null;
+    const shown = S.input !== '' ? '<span class="num">' + esc(S.input) + '</span>'
+      : has ? '<span class="num" style="color:#888">' + it.qty + '</span>'
+      : '<span class="num placeholder">請按數字</span>';
+    return '<div class="bar"><button class="back" data-act="tasks">◀ 回單子</button>' +
+        '<div class="grow center count-head">第 <b>' + (S.idx + 1) + '</b> 項／共 ' + total + '<br>已盤 ' + done + ' 項</div>' +
+        '<button class="back" data-act="prev" ' + (S.idx === 0 ? 'disabled' : '') + '>上一項</button></div>' +
+      '<div class="progress"><i style="width:' + Math.round(done / total * 100) + '%"></i></div>' +
+      '<section class="item ' + (has ? 'is-done' : '') + '">' +
+        '<div class="name">' + esc(it.name) + '</div>' +
+        '<div class="tags">' + (it.spec ? '<span class="tag spec">' + esc(it.spec) + '</span>' : '') +
+          (it.size && it.size !== 'F' ? '<span class="tag">尺寸 ' + esc(it.size) + '</span>' : '') +
+          (it.loc ? '<span class="tag">儲位 ' + esc(it.loc) + '</span>' : '') +
+          '<span class="status ' + (has ? 'done' : 'todo') + '">' + (has ? '✔ 已盤' + (it.by ? '（' + esc(it.by) + '）' : '') : '● 還沒盤') + '</span></div>' +
+        '<div class="meta">編號 ' + esc(it.sku) + (bcHtml ? '　' + bcHtml : '') + '</div>' +
+      '</section>' +
+      '<div class="qty-box"><span class="label">數量</span><span>' + shown + (S.input !== '' || has ? '<span class="unit">個</span>' : '') + '</span></div>' +
+      keypad('清除') +
+      '<button class="btn-link" data-act="list">📋 看全部品項／找商品</button>' +
+      '<button class="btn btn-plain" data-act="review">全部盤完了，去送出</button>' +
+      '<div class="nav"><button class="btn-primary" data-act="ok">確定 ▶ 下一項</button></div>';
+  }
+
+  function vList() {
+    const kw = S.search.trim().toLowerCase();
+    const rows = S.items.map((x, i) => ({ x: x, i: i })).filter(o => {
+      if (S.filter === 'todo' && o.x.qty !== null) return false;
+      if (S.filter === 'done' && o.x.qty === null) return false;
+      if (!kw) return true;
+      return [o.x.name, o.x.sku, o.x.barcode, o.x.spec].some(v => String(v || '').toLowerCase().includes(kw));
+    });
+    const todo = S.items.length - countDone();
+    return '<div class="bar"><button class="back" data-act="back-count">◀ 回盤點</button><div class="grow"></div>' + fontBtn() + '</div>' +
+      '<h1>全部品項</h1>' +
+      '<div class="filters">' +
+        '<button data-filter="todo" class="' + (S.filter === 'todo' ? 'on' : '') + '">還沒盤 ' + todo + '</button>' +
+        '<button data-filter="done" class="' + (S.filter === 'done' ? 'on' : '') + '">已盤 ' + countDone() + '</button>' +
+        '<button data-filter="all" class="' + (S.filter === 'all' ? 'on' : '') + '">全部</button></div>' +
+      '<input class="search" id="search" type="search" placeholder="🔍 打商品名稱、編號或條碼末幾碼" value="' + esc(S.search) + '">' +
+      '<div id="rows">' + rowsHtml(rows) + '</div>';
+  }
+  function rowsHtml(rows) {
+    if (!rows.length) return '<p class="center muted summary">沒有符合的品項</p>';
+    return rows.map(o => '<button class="row ' + (o.x.qty !== null ? 'done' : 'todo') + '" data-goto="' + o.i + '">' +
+      '<span class="r-main"><span class="r-name">' + esc(o.x.name) + '</span><br><span class="r-sub">' + esc(o.x.spec) + '　' + esc(o.x.sku) + '</span></span>' +
+      '<span class="r-qty">' + (o.x.qty !== null ? o.x.qty + ' 個' : '還沒盤') + '</span></button>').join('');
+  }
+
+  function vReview() {
+    const total = S.items.length, done = countDone(), todo = S.items.filter(x => x.qty === null);
+    const pending = queue().filter(x => x.fileId === S.fileId).length;
+    let html = '<div class="bar"><button class="back" data-act="back-count">◀ 回盤點</button><div class="grow"></div>' + fontBtn() + '</div>' +
+      '<h1>送出盤點結果</h1><div class="card summary"><div>' + esc(S.fileName) + '</div>' +
+      '<div>已盤 <span class="big">' + done + '</span> 項 ／ 共 ' + total + ' 項</div></div>';
+    if (todo.length) {
+      html += '<div class="bad">還有 ' + todo.length + ' 項沒盤，全部盤完才能送出。<br>真的沒有貨的，請填 0。</div>' +
+        todo.slice(0, 30).map(x => '<button class="row todo" data-goto="' + S.items.indexOf(x) + '"><span class="r-main"><span class="r-name">' +
+          esc(x.name) + '</span><br><span class="r-sub">' + esc(x.spec) + '</span></span><span class="r-qty">去盤 ▶</span></button>').join('');
+    } else if (pending) {
+      html += '<div class="warn">還有 ' + pending + ' 筆在上傳中，請等一下再送出。</div>' +
+        '<button class="btn btn-plain" data-act="retry">🔄 再試一次上傳</button>';
+    } else {
+      html += '<div class="warn">送出後就不能再改了。<br>請確定每一項都數過了。</div>' +
+        '<button class="btn btn-primary" data-act="submit">✔ 全部確定，送出</button>';
+    }
+    return html;
+  }
+
+  function vDone() {
+    return '<div class="ok-big">✔</div><h1 class="center">送出成功！</h1>' +
+      '<p class="center summary">' + esc(S.fileName) + '<br>已經通知主管了，辛苦了！</p>' +
+      '<button class="btn btn-primary" data-act="tasks">回到單子列表</button>';
+  }
+
+  // ---------- 動作 ----------
+  async function loadTasks() {
+    busy(true, '讀取單子中…');
+    try {
+      const r = await api('list');
+      if (r && r.ok) { S.tasks = r.tasks; S.view = 'tasks'; render(); }
+      else if (r && r.error !== 'PIN_INVALID') await tell('讀取失敗：' + (r && (r.message || r.error)));
+    } catch (e) {
+      await tell('連不上網路，請確認手機有網路後再按「重新整理」。');
+      S.view = 'tasks'; render();
+    } finally { busy(false); }
+  }
+
+  async function openTask(id) {
+    busy(true, '打開單子中…');
+    try {
+      const r = await api('items', { fileId: id });
+      if (!r || !r.ok) {
+        if (r && r.error === 'ALREADY_SUBMITTED') { await tell('這張單子已經送出了。'); return loadTasks(); }
+        if (r && r.error !== 'PIN_INVALID') await tell('打不開：' + (r && (r.message || r.error)));
+        return;
+      }
+      // 手機裡還沒上傳的資料蓋在最上面，避免畫面倒退
+      const local = queue().filter(x => x.fileId === id);
+      r.items.forEach(it => { const l = local.find(x => x.row === it.row); if (l) { it.qty = l.qty; it.by = S.staff; } });
+      S.fileId = id; S.fileName = r.name; S.items = r.items; S.input = '';
+      const first = S.items.findIndex(x => x.qty === null);
+      S.idx = first < 0 ? 0 : first;
+      S.view = 'count'; render(); keepAwake();
+    } catch (e) {
+      await tell('連不上網路，請確認手機有網路後再試。');
+    } finally { busy(false); }
+  }
+
+  async function confirmItem() {
+    const it = S.items[S.idx];
+    let qty;
+    if (S.input === '') {
+      if (it.qty !== null) return goNext(); // 已盤過、沒改 → 直接下一項
+      const zero = await ask('還沒按數字。\n這項是 <span class="hl">0 個</span>（沒有貨）嗎？',
+        [{ text: '對，0 個', cls: 'btn-primary', value: true }, { text: '不對，我再數', value: false }]);
+      if (!zero) return;
+      qty = 0;
+    } else {
+      qty = parseInt(S.input, 10);
+      if (qty >= (CFG.LARGE_QTY_CONFIRM || 500)) {
+        const okBig = await ask('數量是\n<span class="hl">' + qty + ' 個</span>\n對嗎？',
+          [{ text: '對', cls: 'btn-primary', value: true }, { text: '不對，重打', value: false }]);
+        if (!okBig) { S.input = ''; render(); return; }
+      }
+    }
+    it.qty = qty; it.by = S.staff; S.input = '';
+    enqueue(S.fileId, it, qty);
+    buzz();
+    goNext();
+  }
+
+  function goNext() {
+    S.input = '';
+    const n = S.items.length;
+    for (let k = 1; k <= n; k++) {
+      const j = (S.idx + k) % n;
+      if (S.items[j].qty === null) { S.idx = j; S.view = 'count'; return render(); }
+    }
+    S.view = 'review'; render(); // 全部盤完
+  }
+
+  async function clearItem() {
+    const it = S.items[S.idx];
+    if (S.input !== '') { S.input = ''; return render(); }
+    if (it.qty === null) return;
+    const yes = await ask('要把這項改回「還沒盤」嗎？', [{ text: '要，改回還沒盤', cls: 'btn-danger', value: true }, { text: '不要', value: false }]);
+    if (!yes) return;
+    it.qty = null; it.by = '';
+    enqueue(S.fileId, it, null);
+    render();
+  }
+
+  async function submit() {
+    const yes = await ask('確定要送出嗎？\n送出後就不能再改了。', [
+      { text: '確定送出', cls: 'btn-primary', value: true }, { text: '先不要', value: false }]);
+    if (!yes) return;
+    busy(true, '送出中，大約 10～30 秒，請不要關掉…');
+    try {
+      const r = await api('submit', { fileId: S.fileId });
+      if (r && r.ok) { LS.del('items.' + S.fileId); S.view = 'done'; render(); }
+      else if (r && r.error === 'UNFILLED') {
+        const rows = new Set(r.unfilled.map(x => x.row));
+        S.items.forEach(x => { if (rows.has(x.row)) x.qty = null; });
+        await tell('系統顯示還有 ' + r.unfilled.length + ' 項沒盤，請補完再送出。'); render();
+      } else if (r && r.error === 'ALREADY_SUBMITTED') { await tell('這張單子已經送出了。'); S.view = 'done'; render(); }
+      else if (r && r.error !== 'PIN_INVALID') await tell('送出失敗：' + (r && (r.message || r.error)) + '\n請再試一次，或找主管。');
+    } catch (e) {
+      await tell('網路斷了，不確定有沒有送出成功。\n請回單子列表按「重新整理」：單子不見了就是成功了。');
+    } finally { busy(false); }
+  }
+
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.view === 'count') keepAwake(); });
+
+  // ---------- 事件 ----------
+  $app.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    const d = b.dataset;
+    if (d.key !== undefined) return onKey(d.key);
+    if (d.staff) { S.staff = d.staff; LS.set('staff', S.staff); return loadTasks(); }
+    if (d.open) return openTask(d.open);
+    if (d.goto !== undefined) { S.idx = +d.goto; S.input = ''; S.view = 'count'; return render(); }
+    if (d.filter) { S.filter = d.filter; return render(); }
+    switch (d.act) {
+      case 'font': {
+        const on = document.documentElement.classList.toggle('big'); LS.set('big', on); return render();
+      }
+      case 'login': return doLogin();
+      case 'new-staff': S.newName = ''; S.view = 'newstaff'; render(); { const el = document.getElementById('staff-name'); if (el) el.focus(); } return;
+      case 'pick-staff': S.view = 'staff'; return render();
+      case 'save-staff': return saveStaff();
+      case 'tasks': S.items = []; return loadTasks();
+      case 'refresh': return loadTasks();
+      case 'switch': {
+        S.staff = ''; LS.del('staff'); S.view = 'staff'; render();
+        try { const r = await api('login'); if (r && r.ok) { S.staffList = r.staff || []; LS.set('staffList', S.staffList); render(); } } catch (e) {}
+        return;
+      }
+      case 'ok': return confirmItem();
+      case 'prev': S.idx = Math.max(0, S.idx - 1); S.input = ''; return render();
+      case 'list': S.view = 'list'; return render();
+      case 'back-count': S.view = 'count'; return render();
+      case 'review': S.view = 'review'; render(); return flush();
+      case 'retry': await flush(); return render();
+      case 'submit': return submit();
+    }
+  });
+
+  $app.addEventListener('keydown', e => {
+    if (e.target.id === 'staff-name' && e.key === 'Enter') { e.preventDefault(); saveStaff(); }
+  });
+
+  $app.addEventListener('input', e => {
+    if (e.target.id === 'staff-name') { S.newName = e.target.value; return; }
+    if (e.target.id !== 'search') return;
+    S.search = e.target.value;
+    const kw = S.search.trim().toLowerCase();
+    const rows = S.items.map((x, i) => ({ x: x, i: i })).filter(o => {
+      if (S.filter === 'todo' && o.x.qty !== null) return false;
+      if (S.filter === 'done' && o.x.qty === null) return false;
+      return !kw || [o.x.name, o.x.sku, o.x.barcode, o.x.spec].some(v => String(v || '').toLowerCase().includes(kw));
+    });
+    document.getElementById('rows').innerHTML = rowsHtml(rows);
+  });
+
+  function onKey(k) {
+    if (S.view === 'login') {
+      if (k === 'clear') S.pinInput = '';
+      else if (k === 'back') S.pinInput = S.pinInput.slice(0, -1);
+      else if (S.pinInput.length < 8) S.pinInput += k;
+      return render();
+    }
+    if (S.view === 'count') {
+      if (k === 'clear') return clearItem();
+      if (k === 'back') S.input = S.input.slice(0, -1);
+      else if (S.input.length < (CFG.MAX_DIGITS || 5)) S.input = (S.input === '0' ? '' : S.input) + k;
+      return render();
+    }
+  }
+
+  async function saveStaff() {
+    const name = String(S.newName || '').replace(/[,，\s]/g, '').slice(0, 10);
+    if (!name) return tell('請先輸入名字。');
+    const yes = await ask('你的名字是\n<span class="hl">' + esc(name) + '</span>\n對嗎？',
+      [{ text: '對', cls: 'btn-primary', value: true }, { text: '不對，重打', value: false }]);
+    if (!yes) return;
+    busy(true, '登記中…');
+    try {
+      const r = await api('addStaff', { name: name });
+      if (r && r.ok) {
+        S.staff = r.name; LS.set('staff', S.staff);
+        S.staffList = r.staff || []; LS.set('staffList', S.staffList);
+        S.newName = '';
+        return loadTasks();
+      }
+      if (r && r.error !== 'PIN_INVALID') await tell('登記失敗：' + (r && (r.message || r.error)));
+    } catch (e) {
+      await tell('連不上網路，請確認手機有網路。');
+    } finally { busy(false); }
+  }
+
+  async function doLogin() {
+    busy(true, '確認中…');
+    try {
+      const prev = S.pin; S.pin = S.pinInput;
+      const r = await api('login');
+      if (r && r.ok) {
+        LS.set('pin', S.pin); S.staffList = r.staff || []; LS.set('staffList', S.staffList); S.pinInput = '';
+        if (S.staff && S.staffList.includes(S.staff)) return loadTasks();
+        S.view = 'staff'; render();
+      } else {
+        S.pin = prev; S.pinInput = ''; render(); await tell('通行碼不對，請再試一次。');
+      }
+    } catch (e) {
+      await tell('連不上網路，請確認手機有網路。');
+    } finally { busy(false); }
+  }
+
+  // ---------- 示範模式假後端 ----------
+  const MockApi = {
+    data() {
+      return LS.get('mock', null) || {
+        pin: '1234', staff: [],
+        tasks: [{ id: 'demo1', name: '示範盤點單_12月', items: [
+          ['DEMO-001', '長效抗菌噴劑', '250ML', '4710000000017'], ['DEMO-002', '長效抗菌噴劑 隨行瓶', '60ML', '4710000000024'],
+          ['DEMO-003', '泡沫式乾洗手', '50ml', '4710000000031'], ['DEMO-004', '泡泡洗手液-檸檬', '300ml', '4710000000048'],
+          ['DEMO-005', '低敏洗衣精', '1000ML', '4710000000055'], ['DEMO-006', '地板清潔劑', '500ml', '4710000000062'],
+          ['DEMO-007', '寵物潔耳液', '100ml', '4710000000079'], ['DEMO-008', '抑菌濕紙巾24入', '箱', '']
+        ].map((a, i) => ({ row: i + 2, sku: a[0], name: a[1], spec: a[2], size: 'F', barcode: a[3], loc: '', qty: null, by: '' })) }]
+      };
+    },
+    save(d) { LS.set('mock', d); },
+    async call(b) {
+      await new Promise(r => setTimeout(r, 350));
+      const d = this.data();
+      if (b.action === 'login') return b.pin === d.pin ? { ok: true, staff: d.staff } : { ok: false, error: 'PIN_INVALID' };
+      if (b.pin !== d.pin) return { ok: false, error: 'PIN_INVALID' };
+      const t = d.tasks.find(x => x.id === b.fileId);
+      switch (b.action) {
+        case 'addStaff': {
+          const n = String(b.name || '').replace(/[,，\s]/g, '').slice(0, 10);
+          if (!n) return { ok: false, error: 'NAME_EMPTY' };
+          if (d.staff.indexOf(n) < 0) d.staff.push(n);
+          this.save(d); return { ok: true, name: n, staff: d.staff };
+        }
+        case 'list': return { ok: true, tasks: d.tasks.map(x => ({ id: x.id, name: x.name, total: x.items.length, done: x.items.filter(i => i.qty !== null).length })) };
+        case 'items': return t ? { ok: true, name: t.name, items: JSON.parse(JSON.stringify(t.items)) } : { ok: false, error: 'ALREADY_SUBMITTED' };
+        case 'saveBatch':
+          if (!t) return { ok: false, error: 'ALREADY_SUBMITTED' };
+          b.items.forEach(s => { const it = t.items.find(i => i.row === s.row); if (it) { it.qty = s.qty; it.by = s.qty === null ? '' : b.staff; } });
+          this.save(d); return { ok: true, saved: b.items.map(s => s.row), rejected: [] };
+        case 'submit': {
+          if (!t) return { ok: false, error: 'ALREADY_SUBMITTED' };
+          const un = t.items.filter(i => i.qty === null);
+          if (un.length) return { ok: false, error: 'UNFILLED', unfilled: un };
+          LS.del('mock'); // 示範：送出後重置，方便再練習
+          return { ok: true };
+        }
+      }
+      return { ok: false, error: 'UNKNOWN_ACTION' };
+    }
+  };
+
+  // ---------- 啟動 ----------
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  updateBanner();
+  if (S.pin && S.staff) { S.view = 'tasks'; render(); loadTasks(); flush(); }
+  else if (S.pin) { S.view = 'staff'; render(); }
+  else render();
+})();
