@@ -196,6 +196,30 @@
     [1500, '盤點高手'], [2200, '盤點專家'], [3000, '盤點大師'], [4000, '盤點宗師'], [5500, '盤點傳說']
   ];
   const PTS_PER_ITEM = 10;
+  // 牌色（與「盤點等級牌位圖」一致）：[上色, 下色, 邊框/字色, 牌名]
+  const TIERS = {
+    1: ['#c9a27a', '#a77b52', '#7a5533', '木'], 2: ['#c9a27a', '#a77b52', '#7a5533', '木'],
+    3: ['#e0a36b', '#b86b32', '#8a4a1d', '銅'], 4: ['#e0a36b', '#b86b32', '#8a4a1d', '銅'],
+    5: ['#e9eef2', '#aab6c0', '#7d8a95', '銀'], 6: ['#e9eef2', '#aab6c0', '#7d8a95', '銀'],
+    7: ['#ffe27a', '#f2b705', '#b88400', '金'], 8: ['#ffe27a', '#f2b705', '#b88400', '金'],
+    9: ['#9ff0e4', '#2bb3a3', '#16786d', '白金'], 10: ['#e9c6ff', '#9b5de5', '#5b2d99', '鑽石']
+  };
+  const SHIELD = 'M0 -80 L64 -56 L64 8 C64 48 34 72 0 86 C-34 72 -64 48 -64 8 L-64 -56 Z';
+  const CROWN = 'M-34 -78 L-22 -100 L-8 -82 L0 -106 L8 -82 L22 -100 L34 -78 Z';
+  const STAR = 'M0 -20 L6 -6 L21 -6 L9 3 L13 18 L0 9 L-13 18 L-9 3 L-21 -6 L-6 -6 Z';
+  const starCount = lv => lv < 9 ? (lv - 1) % 2 + 1 : (lv === 9 ? 3 : 0);
+  /** HTML 用的等級徽章（SVG） */
+  function badgeSvg(lv, size) {
+    const t = TIERS[lv] || TIERS[1], n = starCount(lv), id = 'bg' + lv + '_' + Math.random().toString(36).slice(2, 6);
+    let stars = '';
+    for (let i = 0; i < n; i++) stars += '<path transform="translate(' + ((i - (n - 1) / 2) * 26) + ' 64) scale(.5)" d="' + STAR + '" fill="#fff" stroke="' + t[2] + '" stroke-width="3"/>';
+    return '<svg width="' + size + '" height="' + size + '" viewBox="-80 -112 160 204" aria-hidden="true">' +
+      '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + t[0] + '"/><stop offset="1" stop-color="' + t[1] + '"/></linearGradient></defs>' +
+      (lv === 10 ? '<path d="' + CROWN + '" fill="#ffd23f" stroke="#b88400" stroke-width="4" stroke-linejoin="round"/>' : '') +
+      '<path d="' + SHIELD + '" fill="url(#' + id + ')" stroke="' + t[2] + '" stroke-width="7" stroke-linejoin="round"/>' +
+      '<text x="0" y="-12" text-anchor="middle" font-size="26" font-weight="900" fill="' + t[2] + '">Lv.</text>' +
+      '<text x="0" y="30" text-anchor="middle" font-size="' + (lv < 10 ? 50 : 44) + '" font-weight="900" fill="' + t[2] + '">' + lv + '</text>' + stars + '</svg>';
+  }
   const Game = {
     key() { return 'game.' + (S.staff || '_'); },
     get() { return LS.get(this.key(), { xp: 0, items: 0 }); },
@@ -215,12 +239,160 @@
     card() {
       const g = this.get(), L = this.level(g.xp);
       const pct = L.next ? Math.round((g.xp - L.cur) / (L.next - L.cur) * 100) : 100;
-      return '<div class="game-card">' + mascot(56) +
-        '<div class="gc-main"><div class="gc-title">Lv.' + L.lv + '　' + esc(L.title) + '</div>' +
+      return '<div class="game-card">' + badgeSvg(L.lv, 64) +
+        '<div class="gc-main"><div class="gc-title">Lv.' + L.lv + '　' + esc(L.title) + '<span class="gc-tier">' + TIERS[L.lv][3] + '牌</span></div>' +
         '<div class="xpbar"><i style="width:' + pct + '%"></i></div>' +
-        '<div class="gc-sub">累積 ' + g.xp + ' 分' + (L.next ? '　再 ' + (L.next - g.xp) + ' 分升級' : '　最高等級！') + '</div></div></div>';
+        '<div class="gc-sub">累積 ' + g.xp + ' 分' + (L.next ? '　再 ' + (L.next - g.xp) + ' 分升級' : '　最高等級！') + '</div>' +
+        (L.lv > 1 ? '<button class="gc-cert" data-act="cert">🏅 看我的獎狀</button>' : '') + '</div></div>';
     }
   };
+
+
+  // ---------- 獎狀（canvas 畫成 PNG，可複製／下載／分享）----------
+  const CERT_FONT = '"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",sans-serif';
+  function drawCert(lv, speech) {
+    const W = 1080, H = 1500, t = TIERS[lv], g = Game.get(), title = LEVELS[lv - 1][1];
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const c = cv.getContext('2d');
+    const font = (w, px) => w + ' ' + px + 'px ' + CERT_FONT;
+    const center = (txt, y, f, col) => { c.font = f; c.fillStyle = col; c.textAlign = 'center'; c.fillText(txt, W / 2, y); };
+    // 底與雙框
+    c.fillStyle = '#fffaf0'; c.fillRect(0, 0, W, H);
+    c.lineWidth = 22; c.strokeStyle = '#1f6b45'; c.strokeRect(30, 30, W - 60, H - 60);
+    c.lineWidth = 6; c.strokeStyle = '#d4a017'; c.strokeRect(62, 62, W - 124, H - 124);
+    // 四角星
+    const star = (x, y, s, col) => { c.save(); c.translate(x, y); c.scale(s, s); c.fillStyle = col; c.fill(new Path2D(STAR)); c.restore(); };
+    [[110, 110], [W - 110, 110], [110, H - 110], [W - 110, H - 110]].forEach(([x, y]) => star(x, y, 1.3, '#d4a017'));
+    // 標題
+    center('獎　狀', 220, font(900, 120), '#1f6b45');
+    c.fillStyle = '#d4a017'; c.fillRect(W / 2 - 160, 250, 320, 6);
+    // 徽章
+    c.save(); c.translate(W / 2, 470); c.scale(1.55, 1.55);
+    if (lv === 10) { c.fillStyle = '#ffd23f'; c.strokeStyle = '#b88400'; c.lineWidth = 4; c.lineJoin = 'round'; const cr = new Path2D(CROWN); c.fill(cr); c.stroke(cr); }
+    const gr = c.createLinearGradient(0, -80, 0, 86); gr.addColorStop(0, t[0]); gr.addColorStop(1, t[1]);
+    const sh = new Path2D(SHIELD); c.fillStyle = gr; c.fill(sh); c.lineWidth = 7; c.strokeStyle = t[2]; c.lineJoin = 'round'; c.stroke(sh);
+    c.fillStyle = t[2]; c.textAlign = 'center'; c.font = font(900, 26); c.fillText('Lv.', 0, -12);
+    c.font = font(900, lv < 10 ? 50 : 44); c.fillText(String(lv), 0, 30);
+    const n = starCount(lv);
+    for (let i = 0; i < n; i++) { c.save(); c.translate((i - (n - 1) / 2) * 26, 64); c.scale(.5, .5); const p = new Path2D(STAR); c.fillStyle = '#fff'; c.fill(p); c.lineWidth = 3; c.strokeStyle = t[2]; c.stroke(p); c.restore(); }
+    c.restore();
+    // 內文
+    center('頒給', 700, font(700, 44), '#555');
+    center(S.staff || '', 790, font(900, 84), '#1b1b1b');
+    c.fillStyle = '#1b1b1b'; c.fillRect(W / 2 - 220, 812, 440, 3);
+    center('在倉庫盤點中認真細心，累積 ' + g.xp + ' 分', 890, font(700, 40), '#333');
+    center('晉升為', 960, font(700, 40), '#333');
+    center('Lv.' + lv + '　' + title, 1060, font(900, 92), t[2] === '#7d8a95' ? '#5b6670' : t[2]);
+    center('（' + t[3] + '牌）', 1120, font(700, 40), '#777');
+    // 得獎感言
+    const sp = String(speech || '').trim();
+    c.fillStyle = '#f3ecd8'; c.strokeStyle = '#d4a017'; c.lineWidth = 3;
+    const bx = 130, by = 1160, bw = W - 260, bh = 170;
+    c.beginPath(); c.moveTo(bx + 24, by); c.arcTo(bx + bw, by, bx + bw, by + bh, 24); c.arcTo(bx + bw, by + bh, bx, by + bh, 24);
+    c.arcTo(bx, by + bh, bx, by, 24); c.arcTo(bx, by, bx + bw, by, 24); c.closePath(); c.fill(); c.stroke();
+    c.font = font(800, 30); c.fillStyle = '#8a6a00'; c.textAlign = 'left'; c.fillText('🎤 得獎感言', bx + 28, by + 46);
+    const lines = []; let line = '';
+    c.font = font(800, 40);
+    const body = sp ? '「' + sp + '」' : '（這位得獎者害羞到說不出話）';
+    for (const ch of body) { if (c.measureText(line + ch).width > bw - 60) { lines.push(line); line = ch; } else line += ch; }
+    if (line) lines.push(line);
+    c.fillStyle = sp ? '#1b1b1b' : '#9a9a9a'; c.textAlign = 'center';
+    lines.slice(0, 2).forEach((ln, i) => c.fillText(ln, W / 2, by + 100 + i * 50));
+    // 日期與署名
+    const d = new Date();
+    center(d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日　倉庫盤點系統', 1400, font(700, 34), '#555');
+    return cv;
+  }
+  const canvasBlob = cv => new Promise(r => cv.toBlob(r, 'image/png'));
+
+  const SPEECH_PRESETS = [
+    '感謝我的老花眼鏡，沒有它就沒有今天',
+    '數到眼花，但我很快樂',
+    '感謝主管給我這個機會（應該吧）',
+    '這個獎屬於倉庫裡的每一箱貨',
+    '請問獎金在哪裡領？',
+    '下班了嗎？'
+  ];
+  let certBlob = null, certUrl = '';
+  async function showCert(lv) {
+    const title = LEVELS[lv - 1][1];
+    const speechKey = 'speech.' + (S.staff || '_');
+    let speech = LS.get(speechKey, '');
+    const m = document.getElementById('modal');
+    m.innerHTML = '<div class="box cert-box" role="dialog" aria-modal="true">' +
+      '<div class="cert-head">🎉 恭喜升級！Lv.' + lv + ' ' + esc(title) + '</div>' +
+      '<img class="cert-img" id="cert-img" alt="獎狀">' +
+      '<p class="cert-tip">也可以長按圖片儲存</p>' +
+      '<label class="cert-label" for="cert-speech">✍️ 得獎感言（會印在獎狀上，可不填）</label>' +
+      '<input class="search" id="cert-speech" maxlength="30" autocomplete="off" placeholder="說點什麼吧…" value="' + esc(speech) + '">' +
+      '<div class="speech-chips">' + SPEECH_PRESETS.map(t => '<button class="chip" data-speech="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
+      '<div class="cert-actions">' +
+        '<button class="btn btn-plain" data-cert="copy">📋 複製圖片</button>' +
+        '<button class="btn btn-plain" data-cert="download">⬇️ 下載圖片</button>' +
+      '</div>' +
+      '<button class="btn btn-line" data-cert="line">💬 分享到 LINE</button>' +
+      '<button class="btn btn-primary" data-cert="close">好，繼續加油！</button>' +
+      '<div class="cert-msg" id="cert-msg" aria-live="polite"></div></div>';
+    m.hidden = false;
+    const msg = t => { const el = document.getElementById('cert-msg'); if (el) el.textContent = t; };
+    let ready = null;
+    const redraw = () => {
+      ready = canvasBlob(drawCert(lv, speech)).then(b => {
+        certBlob = b;
+        if (certUrl) URL.revokeObjectURL(certUrl);
+        certUrl = URL.createObjectURL(b);
+        const img = document.getElementById('cert-img'); if (img) img.src = certUrl;
+      });
+      return ready;
+    };
+    await redraw();
+    let timer = null;
+    const input = document.getElementById('cert-speech');
+    input.oninput = () => {
+      speech = input.value; LS.set(speechKey, speech);
+      clearTimeout(timer); timer = setTimeout(redraw, 250);
+    };
+    const fileName = '獎狀_' + (S.staff || '') + '_Lv' + lv + '.png';
+    m.onclick = async e => {
+      const chip = e.target.closest('button[data-speech]');
+      if (chip) { speech = chip.dataset.speech; input.value = speech; LS.set(speechKey, speech); await redraw(); msg('✔ 感言已印上獎狀'); return; }
+      const b = e.target.closest('button[data-cert]');
+      if (!b) return;
+      const act = b.dataset.cert;
+      if (act === 'close') { m.hidden = true; m.innerHTML = ''; return; }
+      clearTimeout(timer);
+      if (act === 'copy') {
+        try {
+          // 先把「產生圖片」的 Promise 交給剪貼簿，iPhone 才會在點按的當下允許複製
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': redraw().then(() => certBlob) })]);
+          msg('✔ 已複製！到 LINE 對話框長按「貼上」就可以了');
+        } catch (err) { msg('這支手機不能直接複製圖片，請改按「下載圖片」或長按圖片儲存'); }
+        return;
+      }
+      await redraw();
+      if (act === 'download') {
+        try {
+          const a = document.createElement('a'); a.href = certUrl; a.download = fileName;
+          document.body.appendChild(a); a.click(); a.remove();
+          msg('✔ 已下載！也可以長按圖片「儲存到照片」');
+        } catch (err) { msg('下載失敗，請長按圖片儲存'); }
+        return;
+      }
+      if (act === 'line') {
+        const file = new File([certBlob], fileName, { type: 'image/png' });
+        const text = '我在倉庫盤點升到 Lv.' + lv + '「' + title + '」了！🎉' + (speech.trim() ? '\n得獎感言：' + speech.trim() : '');
+        try {
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], text: text });
+            msg('在分享選單裡選 LINE，再選要傳的群組');
+          } else {
+            window.open('https://line.me/R/share?text=' + encodeURIComponent(text), '_blank');
+            msg('這支手機只能分享文字。請先按「下載圖片」，再到 LINE 傳圖片');
+          }
+        } catch (err) { if (err && err.name !== 'AbortError') msg('分享失敗，請改按「下載圖片」'); }
+      }
+    };
+  }
 
   // ---------- API ----------
   async function api(action, payload) {
@@ -542,8 +714,8 @@
     let snd = 'item';
     if (wasNew) {
       const up = Game.addItem();
-      const m = up ? '升級！Lv.' + up.lv + ' ' + up.title : milestoneText(countDone(), S.items.length);
-      if (m) { Fx.milestone(m); snd = up ? 'levelup' : 'milestone'; }
+      if (up) { snd = 'levelup'; setTimeout(() => { Fx.confetti(2500); showCert(up.lv); }, 350); }
+      else { const m = milestoneText(countDone(), S.items.length); if (m) { Fx.milestone(m); snd = 'milestone'; } }
     }
     Sound.play(snd);
     goNext();
@@ -607,6 +779,7 @@
     if (d.filter) { S.filter = d.filter; return render(); }
     switch (d.act) {
       case 'sound': Sound.toggle(); return render();
+      case 'cert': { const L = Game.level(Game.get().xp); return showCert(L.lv); }
       case 'font': {
         const on = document.documentElement.classList.toggle('big'); LS.set('big', on); return render();
       }

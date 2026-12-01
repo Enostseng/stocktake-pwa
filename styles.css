@@ -215,3 +215,21 @@ button:disabled { opacity: .45; transform: none; }
 @keyframes up-stripes { from { background-position: 0 0; } to { background-position: 18px 0; } }
 .up-sub { font-size: .85rem; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .up-bar.moving > i { animation: none; } }
+
+/* ===== 獎狀 ===== */
+.cert-box { max-height: 94vh; overflow-y: auto; padding-top: 16px; }
+.cert-head { text-align: center; font-size: 1.3rem; font-weight: 800; color: #6b4a00; margin-bottom: 8px; }
+.cert-img { display: block; width: 100%; max-width: 360px; margin: 0 auto; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.2);
+  -webkit-touch-callout: default; animation: cert-in .45s both; }
+@keyframes cert-in { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.04); opacity: 1; } 100% { transform: scale(1); } }
+.cert-tip { text-align: center; font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+.cert-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cert-actions .btn { margin: 8px 0 0; font-size: 1.05rem; }
+.btn-line { background: #06c755; color: #fff; }
+.cert-msg { text-align: center; font-weight: 700; color: var(--green); min-height: 1.4em; margin-bottom: 6px; }
+.gc-tier { margin-left: 8px; font-size: .85rem; background: #fff; border: 2px solid #f2b705; border-radius: 99px; padding: 0 8px; vertical-align: middle; }
+.gc-cert { min-height: 44px; margin-top: 6px; padding: 4px 12px; background: #fff; border: 2px solid #f2b705; color: #6b4a00; font-weight: 800; font-size: .95rem; }
+.game-card > svg { flex: none; }
+.cert-label { display: block; font-weight: 800; margin: 12px 0 4px; }
+.speech-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.chip { min-height: 40px; padding: 4px 12px; font-size: .9rem; font-weight: 700; background: #fff8e1; border: 2px solid #f2b705; color: #6b4a00; border-radius: 99px; }
