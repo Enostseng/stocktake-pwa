@@ -252,30 +252,38 @@
     updateBanner();
     flush();
   }
+  const CHUNK = 10; // 一次上傳最多 10 筆，讓進度條能一段一段前進
   async function flush() {
     if (flushing) { flushAgain = true; return; }
     const q = queue();
     if (!q.length) { updateBanner(); return; }
     flushing = true;
+    updateBanner();
     try {
       const fileIds = [...new Set(q.map(x => x.fileId))];
+      outer:
       for (const fid of fileIds) {
-        const batch = q.filter(x => x.fileId === fid);
-        const r = await api('saveBatch', { fileId: fid, items: batch.map(x => ({ row: x.row, sku: x.sku, qty: x.qty })) });
-        if (r && r.ok) {
-          const done = new Set([...(r.saved || []), ...(r.rejected || [])]);
-          LS.set('queue', queue().filter(x => !(x.fileId === fid && done.has(x.row) &&
-            batch.some(b => b.row === x.row && b.ts === x.ts))));
-          if (r.rejected && r.rejected.length) {
-            tell('有 ' + r.rejected.length + ' 筆資料對不上盤點單（可能單子被改過），請找主管確認。');
+        const all = queue().filter(x => x.fileId === fid);
+        for (let i = 0; i < all.length; i += CHUNK) {
+          const batch = all.slice(i, i + CHUNK);
+          const r = await api('saveBatch', { fileId: fid, items: batch.map(x => ({ row: x.row, sku: x.sku, qty: x.qty })) });
+          if (r && r.ok) {
+            const done = new Set([...(r.saved || []), ...(r.rejected || [])]);
+            LS.set('queue', queue().filter(x => !(x.fileId === fid && done.has(x.row) &&
+              batch.some(b => b.row === x.row && b.ts === x.ts))));
+            updateBanner();
+            if (r.rejected && r.rejected.length) {
+              tell('有 ' + r.rejected.length + ' 筆資料對不上盤點單（可能單子被改過），請找主管確認。');
+            }
+          } else if (r && r.error === 'ALREADY_SUBMITTED') {
+            LS.set('queue', queue().filter(x => x.fileId !== fid));
+            tell('這張盤點單已經有人送出了，剛剛的資料沒有存進去。');
+            continue outer;
+          } else if (r && r.error === 'PIN_INVALID') {
+            break outer;
+          } else {
+            throw new Error((r && (r.message || r.error)) || '上傳失敗');
           }
-        } else if (r && r.error === 'ALREADY_SUBMITTED') {
-          LS.set('queue', queue().filter(x => x.fileId !== fid));
-          tell('這張盤點單已經有人送出了，剛剛的資料沒有存進去。');
-        } else if (r && r.error === 'PIN_INVALID') {
-          break;
-        } else {
-          throw new Error((r && (r.message || r.error)) || '上傳失敗');
         }
       }
     } catch (e) {
@@ -288,13 +296,39 @@
       else if (S.view === 'review') render(); // 上傳完自動更新「送出」頁的按鈕狀態
     }
   }
+  // 上傳提示：上傳超過 1.5 秒或斷網才出現（避免每盤一項就閃一下），附進度條
+  let upTotal = 0, bannerOn = false, showTimer = null, hideTimer = null;
   function updateBanner() {
     const b = document.getElementById('banner');
     const n = queue().length;
-    if (!n) { b.hidden = true; return; }
+    if (!n) {
+      clearTimeout(showTimer); showTimer = null;
+      if (bannerOn && upTotal) {
+        b.className = 'banner ok';
+        b.innerHTML = '<div>✔ 全部上傳完成（' + upTotal + ' 筆）</div><div class="up-bar"><i style="width:100%"></i></div>';
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => { b.hidden = true; bannerOn = false; }, 1500);
+      } else if (!bannerOn) {
+        b.hidden = true;
+      }
+      upTotal = 0;
+      return;
+    }
+    clearTimeout(hideTimer);
+    upTotal = Math.max(upTotal, n);
+    if (!bannerOn && navigator.onLine) {
+      if (!showTimer) showTimer = setTimeout(() => { showTimer = null; if (queue().length) { bannerOn = true; updateBanner(); } }, 1500);
+      return;
+    }
+    bannerOn = true;
+    const sent = upTotal - n;
+    const pct = upTotal ? Math.round(sent / upTotal * 100) : 0;
+    const online = navigator.onLine;
     b.hidden = false;
-    b.className = 'banner warn';
-    b.textContent = (navigator.onLine ? '上傳中… ' : '目前沒有網路，') + '還有 ' + n + ' 筆在手機裡，連上網會自動補傳';
+    b.className = 'banner ' + (online ? 'warn' : 'bad');
+    b.innerHTML = '<div>' + (online ? '⏫ 上傳中… 已傳 ' + sent + ' ／ ' + upTotal + ' 筆' : '📵 目前沒有網路') + '</div>' +
+      '<div class="up-bar' + (online ? ' moving' : '') + '"><i style="width:' + Math.max(pct, 4) + '%"></i></div>' +
+      '<div class="up-sub">還有 ' + n + ' 筆在手機裡，' + (online ? '請稍等' : '連上網會自動補傳') + '</div>';
   }
   window.addEventListener('online', flush);
   window.addEventListener('offline', updateBanner);
@@ -684,6 +718,7 @@
     save(d) { LS.set('mock', d); },
     async call(b) {
       await new Promise(r => setTimeout(r, 350));
+      if (!navigator.onLine) throw new Error('offline'); // 示範模式也模擬斷網
       const d = this.data();
       if (b.action === 'login') return b.pin === d.pin ? { ok: true, staff: d.staff } : { ok: false, error: 'PIN_INVALID' };
       if (b.pin !== d.pin) return { ok: false, error: 'PIN_INVALID' };

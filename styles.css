@@ -204,3 +204,14 @@ button:disabled { opacity: .45; transform: none; }
 .xpbar > i { display: block; height: 100%; background: linear-gradient(90deg, #f2b705, #f28b0a); border-radius: 99px; }
 .stars { text-align: center; font-size: 2.6rem; letter-spacing: 6px; animation: stamp .5s .6s both; }
 .pts { color: #b4410c; font-size: 1.4rem; }
+
+/* ===== 上傳進度條 ===== */
+.banner { line-height: 1.35; }
+.banner.ok { background: var(--green); color: #fff; margin: 0; border-radius: 0; }
+.up-bar { height: 12px; background: rgba(0,0,0,.12); border-radius: 99px; overflow: hidden; margin: 6px auto 2px; max-width: 420px; }
+.up-bar > i { display: block; height: 100%; background: currentColor; border-radius: 99px; transition: width .4s ease; }
+.up-bar.moving > i { background-image: linear-gradient(45deg, rgba(255,255,255,.35) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.35) 50%, rgba(255,255,255,.35) 75%, transparent 75%);
+  background-size: 18px 18px; animation: up-stripes .8s linear infinite; }
+@keyframes up-stripes { from { background-position: 0 0; } to { background-position: 18px 0; } }
+.up-sub { font-size: .85rem; font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .up-bar.moving > i { animation: none; } }
